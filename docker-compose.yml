@@ -1,0 +1,54 @@
+services:
+  incident-db:
+    image: postgres:17
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: incident_db
+      POSTGRES_USER: ${DB_USER}
+      POSTGRES_PASSWORD: ${DB_PASSWORD}
+    volumes:
+      - incident-data:/var/lib/postgresql/data
+    ports:
+      - '5433:5432'
+      
+  resource-db:
+    image: postgres:17
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: resource_db
+      POSTGRES_USER: ${DB_USER}
+      POSTGRES_PASSWORD: ${DB_PASSWORD}
+    ports:
+      - "5434:5432"
+    volumes:
+      - resource-data:/var/lib/postgresql/data
+
+  dispatch-db:
+    image: postgres:17
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: dispatch_db
+      POSTGRES_USER: ${DB_USER}
+      POSTGRES_PASSWORD: ${DB_PASSWORD}
+    ports:
+      - "5435:5432"
+    volumes:
+      - dispatch-data:/var/lib/postgresql/data
+
+  notification-db:
+    image: postgres:17
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: notification_db
+      POSTGRES_USER: ${DB_USER}
+      POSTGRES_PASSWORD: ${DB_PASSWORD}
+    ports:
+      - "5436:5432"
+    volumes:
+      - notification-data:/var/lib/postgresql/data
+
+volumes:
+  incident-data:
+  resource-data:
+  dispatch-data:
+  notification-data:
