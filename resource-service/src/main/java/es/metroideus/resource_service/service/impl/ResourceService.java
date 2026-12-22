@@ -31,67 +31,38 @@ public class ResourceService implements IResourceService {
     @Override
     public ReserveResponseDTO reserveResource(ReserveResourceRequestDTO reserveResourceRequestDTO) {
 
-        //We do a first checking of availability, in order to be efficient
-        List<AvailabilityResourceDTO> availabilityResources = checkAvailability(reserveResourceRequestDTO.getRequirements());
-        List<AvailabilityResourceDTO> unavailableResources = availabilityResources.stream().filter(availabilityResource ->
-                availabilityResource.getMissing() > 0).toList();
-
-        //If there isn't availability, we cancel the reservation and response with info
-        if(!unavailableResources.isEmpty()) {
-            return ReserveResponseDTO.builder()
-                    .incidentId(reserveResourceRequestDTO.getIncidentId())
-                    .success(false)
-                    .unavailableResources(unavailableResources)
-                    .build();
-        }
-
         //We do a transaction to reserve resources with pessimistic blocking
-        Map<ResourceType, List<ResourceJPA>> availabilityResourcesJPAMap = getResourcesAvailable(reserveResourceRequestDTO.getRequirements());
+        Map<ResourceType, List<ResourceJPA>> resourcesJPAMap = getResourcesAvailable(reserveResourceRequestDTO.getRequirements());
 
-        //If there is some resource no available, we cancel the reservation
-        if (availabilityResourcesJPAMap.size() < reserveResourceRequestDTO.getRequirements().size()) {
-            unavailableResources = reserveResourceRequestDTO.getRequirements().stream()
-                    .filter(requirement ->
-                            availabilityResourcesJPAMap.getOrDefault(requirement.getType(), Collections.emptyList()).size()
-                                    < requirement.getQuantity())
-                    .map(requirement -> {
-                        int available = availabilityResourcesJPAMap.getOrDefault(requirement.getType(), Collections.emptyList()).size();
-                        return AvailabilityResourceDTO.builder()
-                                .available(available)
-                                .requested(requirement.getQuantity())
-                                .build();
-                    }).toList();
-
-            return ReserveResponseDTO.builder()
-                    .incidentId(reserveResourceRequestDTO.getIncidentId())
-                    .success(false)
-                    .unavailableResources(unavailableResources)
-                    .build();
-            }
-
-        //All resources are available. We get the nearest resource by type
-        List<ResourceJPA> selectedResources = new ArrayList<>();
-        availabilityResourcesJPAMap.forEach((key, value) ->
-        {
-            Optional<ResourceJPA> resourceJPAMin = value.stream().min(Comparator.comparing(resourceJPA ->
-                    GeoUtil.calculateDistance(
-                            reserveResourceRequestDTO.getLocation(),
-                            new LocationDTO(resourceJPA.getLatitude(), resourceJPA.getLongitude()))));
-            resourceJPAMin.ifPresent(selectedResources::add);
-        });
-
-        // We make the reservation for each resource and make the response
+        //We get the nearest resources by type
         List<ResourceDTO> reservedResources = new ArrayList<>();
-        selectedResources.forEach(resourceJPA -> {
-            resourceJPA.setState(ResourceState.RESERVED);
-            resourceRepository.save(resourceJPA);
-
-            reservedResources.add(resourceMapper.resourceToDTO(resourceJPA));
+        reserveResourceRequestDTO.getRequirements().forEach(requirement -> {
+            List<ResourceJPA> resourceList = resourcesJPAMap.getOrDefault(requirement.getType(), Collections.emptyList());
+            reservedResources.addAll(reserveResourcesByProximity(resourceList,requirement.getQuantity(), reserveResourceRequestDTO.getLocation() ));
         });
-        return ReserveResponseDTO.builder().success(true)
+
+        List<AvailabilityResourceDTO> unavailableResources = checkUnavailableResourcesFromJPAMap(
+                reserveResourceRequestDTO.getRequirements(), resourcesJPAMap);
+
+        return ReserveResponseDTO.builder().success(unavailableResources.isEmpty())
                 .incidentId(reserveResourceRequestDTO.getIncidentId())
                 .reservedResources(reservedResources)
+                .unavailableResources(unavailableResources)
                 .build();
+    }
+
+    private List<ResourceDTO> reserveResourcesByProximity(List<ResourceJPA> resourceList, int quantity, LocationDTO targetLocation) {
+
+        List<ResourceDTO> resourceDTOList = new ArrayList<>();
+        resourceList.sort(Comparator.comparing(resourceJPA ->
+                GeoUtil.calculateDistance(targetLocation, new LocationDTO(resourceJPA.getLatitude(), resourceJPA.getLongitude()))));
+
+        resourceList.stream().limit(quantity).forEach(resourceJPA -> {
+            resourceJPA.setState(ResourceState.RESERVED);
+            resourceRepository.save(resourceJPA);
+            resourceDTOList.add(resourceMapper.resourceToDTO(resourceJPA));
+        });
+        return resourceDTOList;
     }
 
     public Map<ResourceType, List<ResourceJPA>> getResourcesAvailable(List<ResourceQuantityDTO> requirements) {
@@ -105,6 +76,21 @@ public class ResourceService implements IResourceService {
                     .add(resource);
         });
         return resourcesAvailable;
+    }
+
+    private List<AvailabilityResourceDTO> checkUnavailableResourcesFromJPAMap(List<ResourceQuantityDTO> requirements, Map<ResourceType, List<ResourceJPA>> resourcesJPAMap) {
+        return requirements.stream()
+                .filter(requirement ->
+                        resourcesJPAMap.getOrDefault(requirement.getType(), Collections.emptyList()).size()
+                                < requirement.getQuantity())
+                .map(requirement -> {
+                    int available = resourcesJPAMap.getOrDefault(requirement.getType(), Collections.emptyList()).size();
+                    return AvailabilityResourceDTO.builder()
+                            .available(available)
+                            .requested(requirement.getQuantity())
+                            .type(requirement.getType())
+                            .build();
+                }).toList();
     }
 
     public List<AvailabilityResourceDTO> checkAvailability(List<ResourceQuantityDTO> requirements) {
